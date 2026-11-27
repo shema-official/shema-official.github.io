@@ -149,7 +149,8 @@ function testNotify() {
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  // 잠금을 못 잡아도 HTML 오류 페이지 대신 JSON 으로 알려야 화면에 "Failed to fetch" 가 뜨지 않는다.
+  if (!lock.tryLock(20000)) return json_({ error: '다른 저장이 진행 중입니다. 잠시 후 다시 시도해주세요.' });
   try {
     const b = JSON.parse(e.postData.contents);
     const fn = ACTIONS[b.action];
