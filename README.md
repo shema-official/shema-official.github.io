@@ -2,8 +2,10 @@
 
 - `index.html`: 멤버 응답 페이지 (로그인 없이 이름 선택)
 - `admin.html`: 관리자 페이지 (조사 열기/마감, 수정 요청 승인, 일정·멤버 관리, 표 생성·PNG 저장)
-- `Code.gs`: 구글 시트에 붙는 Apps Script API
-- `common.js`: 두 페이지 공용 (API 주소, Tailwind 설정, 공통 스타일)
+- `store.js`: 데이터 저장소(Firebase Firestore) 읽기·쓰기. 바뀐 내용은 새로고침 없이 바로 보입니다.
+- `firestore.rules`: 누가 무엇을 저장할 수 있는지 정한 보안 규칙
+- `Code.gs`: 수정 요청 메일을 보내는 Apps Script
+- `common.js`: 두 페이지 공용 (Tailwind 설정, 공통 스타일)
 - `sheet.js`: 연습표와 멤버 캐릭터·색상 (두 페이지 공용)
 
 ## 월별 운영 흐름
@@ -15,21 +17,19 @@
 6. 관리자: 참석 현황표 / 불참자 정리표 → **PNG 저장** → 단톡방 공유
 
 ## 처음 설정 (한 번만)
-1. 구글 시트를 새로 만듭니다. 탭은 만들지 않아도 됩니다(처음 호출 때 자동 생성).
-2. https://script.google.com/create 에서 새 프로젝트를 만들고 `Code.gs` 내용을 통째로 붙여 넣습니다. `SHEET_ID`는 시트 URL의 `/d/`와 `/edit` 사이 값으로 바꾸고 저장합니다.
-3. Apps Script 왼쪽 **프로젝트 설정 → 스크립트 속성 추가**: 속성 `ADMIN_PW`, 값은 관리자 비밀번호.
-4. **배포 → 새 배포 → 유형: 웹 앱**
-   - 다음 사용자 인증 정보로 실행: **나**
-   - 액세스 권한: **모든 사용자**
-   - 배포 후 나오는 `https://script.google.com/macros/s/.../exec` URL을 복사합니다.
-5. `common.js`의 `API` 값을 그 URL로 바꿉니다.
-6. GitHub에 새 공개 저장소를 만들어 이 폴더 파일을 올리고, **Settings → Pages → Branch: main / root**로 켭니다.
-   - 멤버용: `https://<아이디>.github.io/<저장소>/`
-   - 관리자용: `https://<아이디>.github.io/<저장소>/admin.html`
+1. https://console.firebase.google.com 에서 프로젝트를 만듭니다(무료 Spark 요금제).
+2. **Firestore Database**를 만들고(프로덕션 모드, 서울 `asia-northeast3`), **규칙** 탭에 `firestore.rules` 내용을 붙여 넣고 게시합니다.
+3. **Authentication → 로그인 방법**에서 Google을 켜고, **설정 → 승인된 도메인**에 `shema-official.github.io`를 추가합니다.
+4. Firestore에 `admins` 컬렉션을 만들고, 문서 ID를 관리자의 Google 이메일(소문자)로 추가합니다. 관리자를 늘릴 때도 같은 방법입니다.
+5. **프로젝트 설정 → 내 앱 → 웹 앱 추가** 후 나오는 설정 값을 `store.js`에 넣습니다.
+6. 메일 알림: Apps Script 프로젝트에 `Code.gs`를 붙여 넣고 **웹 앱**으로 배포(실행: 나, 액세스: 모든 사용자)한 뒤 URL을 `common.js`의 `MAIL`에 넣습니다. `testNotify`를 한 번 실행해 권한을 승인합니다.
 
-`Code.gs`를 고친 뒤에는 **배포 → 배포 관리 → 수정(연필) → 버전: 새 버전**으로 다시 배포해야 반영됩니다(URL은 그대로 유지).
+`firestore.rules`나 `Code.gs`는 저장소에 올리는 것만으로는 반영되지 않습니다. 콘솔에서 게시하거나 새 버전으로 배포해야 합니다.
 
 ## 알아둘 점
 - 이름 선택 방식이라 다른 사람 이름으로 응답하는 것을 막지 못합니다.
+- 응답과 불참 사유는 사이트 주소를 아는 사람이면 볼 수 있습니다.
 - 멤버 이름을 바꾸면 이전 응답과 연결이 끊어집니다. 이름은 가능하면 고정해서 쓰세요.
-- 데이터는 구글 시트에 그대로 남으므로, 시트에서 직접 보거나 고칠 수 있습니다.
+- 연습은 한 달에 10회까지 등록할 수 있습니다(보안 규칙이 계산할 수 있는 한도).
+- `localhost`에서 열면 실제 데이터 대신 Firebase 에뮬레이터에 연결됩니다.
+- 예전 구글 시트는 백업이며, 고쳐도 사이트에 반영되지 않습니다.

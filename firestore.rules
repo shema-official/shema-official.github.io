@@ -1,0 +1,67 @@
+rules_version = '2';
+// Firebase 콘솔 > Firestore > 규칙에 그대로 붙여 넣는다.
+// 관리자: admins 컬렉션에 문서 ID 가 Google 계정 이메일(소문자)인 문서가 있는 사람. 콘솔에서만 추가할 수 있다.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && exists(/databases/$(db)/documents/admins/$(request.auth.token.email));
+    }
+    function team() { return get(/databases/$(db)/documents/config/team).data; }
+    function month(m) { return get(/databases/$(db)/documents/months/$(m)).data; }
+
+    // 참석이면 본인 포지션 중 하나, 불참이면 사유와 주일 예배 참석 여부가 있어야 한다.
+    function validAnswer(a, mine) {
+      return a.reason is string && a.reason.size() <= 200
+        && ((a.attend == 'Y' && a.roles in mine && a.reason == '' && a.sundayOk == '')
+         || (a.attend == 'N' && a.roles == '' && a.reason.size() > 0 && a.sundayOk in ['Y', 'N']));
+    }
+    // 규칙에는 반복문이 없어서 한 달 10회까지 하나씩 검사한다. 그보다 많으면 저장을 막는다.
+    function at(ans, ids, i, mine) {
+      return i >= ids.size() || (ans[ids[i]].keys().hasOnly(['attend', 'reason', 'sundayOk', 'roles']) && validAnswer(ans[ids[i]], mine));
+    }
+    function validAll(ans, ids, mine) {
+      return ids.size() <= 10 && ans.keys().hasOnly(ids) && ans.keys().hasAll(ids)
+        && at(ans, ids, 0, mine) && at(ans, ids, 1, mine) && at(ans, ids, 2, mine) && at(ans, ids, 3, mine)
+        && at(ans, ids, 4, mine) && at(ans, ids, 5, mine) && at(ans, ids, 6, mine) && at(ans, ids, 7, mine)
+        && at(ans, ids, 8, mine) && at(ans, ids, 9, mine);
+    }
+
+    match /admins/{email} {
+      allow get: if request.auth != null && request.auth.token.email == email;
+    }
+    match /config/team {
+      allow get: if true;
+      allow write: if isAdmin();
+    }
+    match /months/{m} {
+      allow get: if true;
+      allow write: if isAdmin();
+
+      // 조사 중에만 멤버가 직접 저장한다. 모든 연습에 답해야 한다.
+      match /responses/{name} {
+        allow read: if true;
+        allow write: if isAdmin();
+        allow create, update: if month(m).open == true && name in team().pos
+          && request.resource.data.keys().hasOnly(['name', 'answers', 'updatedAt'])
+          && request.resource.data.name == name
+          && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() < 40
+          && validAll(request.resource.data.answers, month(m).ids, team().pos[name]);
+      }
+
+      // 마감 뒤에는 수정 요청만 남길 수 있다. 문서 ID 가 일정_이름이라 새 요청이 이전 요청을 대체한다.
+      match /requests/{id} {
+        allow read: if true;
+        allow write: if isAdmin();
+        allow create, update: if month(m).open != true && request.resource.data.name in team().pos
+          && request.resource.data.keys().hasOnly(['eventId', 'name', 'attend', 'reason', 'sundayOk', 'roles', 'note', 'status', 'createdAt'])
+          && request.resource.data.eventId in month(m).ids
+          && id == request.resource.data.eventId + '_' + request.resource.data.name
+          && request.resource.data.status == 'pending'
+          && request.resource.data.note is string && request.resource.data.note.size() <= 200
+          && request.resource.data.createdAt is string && request.resource.data.createdAt.size() < 40
+          && validAnswer(request.resource.data, team().pos[request.resource.data.name]);
+      }
+    }
+  }
+}

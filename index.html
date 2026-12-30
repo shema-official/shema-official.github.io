@@ -7,7 +7,10 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <script src="https://cdn.tailwindcss.com/3.4.16"></script>
 <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/12.0.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore-compat.js"></script>
 <script src="common.js"></script>
+<script src="store.js"></script>
 <script src="sheet.js"></script>
 </head>
 <body class="selection:bg-brand-100 selection:text-brand-700">
@@ -25,11 +28,27 @@ const answered = name => practices().every(ev => mine(name).some(r => r.eventId 
 const posList = name => (D.members.find(m => m.name === name)?.positions || '').split(',').filter(Boolean);
 const posText = name => (D.members.find(m => m.name === name)?.positions || '').split(',').filter(Boolean).join(' · ');
 
-async function load() {
+function load() {
   $('#app').innerHTML = SKELETON;
   editing = false;
-  try { await fetchMonth(M(), d => { D = d; render(); }); }
-  catch (e) { $('#app').innerHTML = `<div class="card p-8 text-center text-sm text-slate-500">불러오지 못했습니다: ${esc(e.message)}</div>`; }
+  watch(M(), live, e => { $('#app').innerHTML = `<div class="card p-8 text-center text-sm text-slate-500">불러오지 못했습니다: ${esc(e.message)}</div>`; });
+}
+
+// 데이터가 바뀔 때마다 불린다. 응답을 입력하는 중이면 입력 칸은 두고 이름 목록만 갱신한다.
+// 조사 상태·일정·내 포지션이 바뀌면 입력하던 내용을 유지한 채 화면을 다시 그린다.
+let shown = '';
+const formKey = () => JSON.stringify([D.open, D.events, posText(me)]);
+function live(d) {
+  D = d;
+  if (view === 'respond' && $('#save')) {
+    if (shown === formKey()) { $('#who').innerHTML = who(); return; }
+    const note = $('#note')?.value;
+    editing = true;
+    render();
+    if (note && $('#note')) $('#note').value = note;
+    return toast('관리자가 조사 내용을 바꿔서 화면을 새로 그렸어요.');
+  }
+  render();
 }
 
 // 주소가 바뀔 때마다 화면을 고른다. 달이 바뀌면 그 달 데이터를 새로 불러온다.
@@ -43,7 +62,7 @@ function route() {
   document.querySelector('main').classList.toggle('max-w-2xl', !wide);
   enter();
   window.scrollTo({ top: 0 });
-  if (!m) { $('#month').value = ''; return monthHome('어느 달 일정인가요?', '달을 고르면 참석 여부를 등록하거나 연습표를 확인할 수 있어요.'); }
+  if (!m) { stop(); D = null; $('#month').value = ''; return monthHome('어느 달 일정인가요?', '달을 고르면 참석 여부를 등록하거나 연습표를 확인할 수 있어요.'); }
   if (M() !== m || !D) { $('#month').value = m; D = null; me = ''; return load(); }
   render();
 }
@@ -74,20 +93,10 @@ function renderMenu() {
   icons();
 }
 
-function renderRespond() {
+// 이름 고르는 카드 안쪽. 다른 사람이 응답하면 여기만 바뀐다.
+function who() {
   const ms = D.members.filter(m => m.active === 'TRUE');
-  const mon = +M().slice(5);
-  $('#app').innerHTML = `${back()}
-    <div class="fade-in rounded-2xl p-4 sm:p-5 border flex items-start gap-3.5 ${D.open ? 'bg-gradient-to-r from-brand-50/90 to-violet-50/90 border-brand-200/80' : 'bg-amber-50/90 border-amber-200'}">
-      <div class="w-9 h-9 rounded-xl ${D.open ? 'bg-brand-600' : 'bg-amber-500'} text-white flex items-center justify-center shrink-0"><i data-lucide="${D.open ? 'sparkles' : 'lock'}" class="w-5 h-5"></i></div>
-      <div><span class="text-xs font-bold px-2 py-0.5 rounded-md border bg-white/80 ${D.open ? 'text-brand-700 border-brand-200' : 'text-amber-800 border-amber-300'}">${mon}월 연습 조사 ${D.open ? '진행 중' : '마감'}</span>
-        <p class="text-xs sm:text-sm font-medium mt-1.5 leading-relaxed ${D.open ? 'text-slate-700' : 'text-amber-900'}">${D.open
-          ? '이름을 고르고 토요일 연습 참석 여부를 알려주세요. 불참이면 사유와 <strong>다음날 주일 예배 참석 가능 여부</strong>도 함께 적어주세요.'
-          : '응답을 바꾸면 <strong>관리자에게 수정 요청</strong>으로 전달되고, 승인되면 연습표에 반영됩니다.'}</p></div>
-    </div>
-
-    <div class="card p-5 sm:p-6 fade-in">
-      <div class="flex items-center justify-between mb-4">
+  return `<div class="flex items-center justify-between mb-4">
         <div><span class="eyebrow text-brand-600">Step 3</span><h2 class="text-lg font-bold mt-0.5">본인의 이름을 선택해주세요</h2></div>
         <span class="text-xs font-medium text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">${ms.filter(m => answered(m.name)).length}/${ms.length}명 응답</span>
       </div>
@@ -98,8 +107,21 @@ function renderRespond() {
           <div class="min-w-0"><div class="font-bold text-sm truncate ${on ? 'text-brand-700' : 'text-slate-800'}">${esc(m.name)}</div>
             <div class="text-[11px] text-slate-500 truncate mt-0.5">${esc(posText(m.name)) || '&nbsp;'}</div></div>
           <span class="shrink-0 px-1.5 py-0.5 rounded-md text-[10px] font-bold ${ok ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">${ok ? '완료' : '미응답'}</span></button>`;
-      }).join('') || '<p class="col-span-full text-sm text-slate-500">등록된 멤버가 없습니다.</p>'}</div>
+      }).join('') || '<p class="col-span-full text-sm text-slate-500">등록된 멤버가 없습니다.</p>'}</div>`;
+}
+
+function renderRespond() {
+  const mon = +M().slice(5);
+  $('#app').innerHTML = `${back()}
+    <div class="fade-in rounded-2xl p-4 sm:p-5 border flex items-start gap-3.5 ${D.open ? 'bg-gradient-to-r from-brand-50/90 to-violet-50/90 border-brand-200/80' : 'bg-amber-50/90 border-amber-200'}">
+      <div class="w-9 h-9 rounded-xl ${D.open ? 'bg-brand-600' : 'bg-amber-500'} text-white flex items-center justify-center shrink-0"><i data-lucide="${D.open ? 'sparkles' : 'lock'}" class="w-5 h-5"></i></div>
+      <div><span class="text-xs font-bold px-2 py-0.5 rounded-md border bg-white/80 ${D.open ? 'text-brand-700 border-brand-200' : 'text-amber-800 border-amber-300'}">${mon}월 연습 조사 ${D.open ? '진행 중' : '마감'}</span>
+        <p class="text-xs sm:text-sm font-medium mt-1.5 leading-relaxed ${D.open ? 'text-slate-700' : 'text-amber-900'}">${D.open
+          ? '이름을 고르고 토요일 연습 참석 여부를 알려주세요. 불참이면 사유와 <strong>다음날 주일 예배 참석 가능 여부</strong>도 함께 적어주세요.'
+          : '응답을 바꾸면 <strong>관리자에게 수정 요청</strong>으로 전달되고, 승인되면 연습표에 반영됩니다.'}</p></div>
     </div>
+
+    <div id="who" class="card p-5 sm:p-6 fade-in">${who()}</div>
     <div id="area"></div>`;
   renderArea();
 }
@@ -122,7 +144,9 @@ function renderArea() {
   const area = $('#area');
   if (!me) { area.innerHTML = ''; return icons(); }
   if (!D.events.length) { area.innerHTML = '<div class="card p-8 text-center text-sm text-slate-500">아직 이 달의 연습 일정이 없습니다.</div>'; return icons(); }
-  area.innerHTML = mine(me).length && !editing ? summary() : form();
+  const done = mine(me).length && !editing;
+  area.innerHTML = done ? summary() : form();
+  shown = done ? '' : formKey();
   icons();
 }
 
@@ -226,30 +250,10 @@ async function save() {
     el.animate([{ transform: 'none' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'none' }], { duration: 280, iterations: 2 });
     return toast(noRole(bad) ? '참석할 역할을 선택해주세요.' : bad.attend ? '불참 사유와 주일 예배 참석 여부를 알려주세요.' : '참석 여부를 선택하지 않은 연습이 있어요.', 'err');
   }
-  const body = { action: 'respond', month: M(), name: me, answers: answers.map(a => ({ ...a, reason: a.reason?.trim() })), note: $('#note')?.value || '' };
-  if (D.open) {
-    // 조사 중에는 결과를 먼저 보여주고 서버 저장은 뒤에서 기다린다. 실패하면 입력 화면으로 되돌린다.
-    const prev = D, who = me, now = new Date().toISOString();
-    D = { ...D, responses: D.responses.filter(r => r.name !== me).concat(body.answers.map(a => {
-      const no = a.attend === 'N';
-      return { eventId: a.eventId, name: me, attend: a.attend, reason: no ? a.reason : '', sundayOk: no ? a.sundayOk : '', roles: no ? '' : a.roles.join(','), updatedAt: now };
-    })) };
-    editing = false;
-    render();
-    $('#area').innerHTML = summary(true);
-    icons();
-    $('#area').scrollIntoView({ behavior: 'smooth' });
-    toast('응답이 제출되었습니다. 감사합니다!', 'ok');
-    post(body).then(r => { D = r.data; }).catch(e => {
-      D = prev; me = who; editing = true;
-      render();
-      $('#area').scrollIntoView({ behavior: 'smooth' });
-      toast(`저장하지 못했어요. 다시 제출해주세요. (${e.message})`, 'err');
-    });
-    return;
-  }
-  const r = await post(body);
-  D = r.data;
+  const r = await respond(D, M(), me, answers.map(a => {
+    const no = a.attend === 'N';
+    return { eventId: a.eventId, attend: a.attend, reason: no ? a.reason.trim() : '', sundayOk: no ? a.sundayOk : '', roles: no ? '' : a.roles[0] };
+  }), $('#note')?.value.trim() || '');
   editing = false;
   render();
   $('#area').innerHTML = summary(true);

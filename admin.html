@@ -8,7 +8,11 @@
 <script src="https://cdn.tailwindcss.com/3.4.16"></script>
 <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js"></script>
+<script src="https://www.gstatic.com/firebasejs/12.0.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/12.0.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore-compat.js"></script>
 <script src="common.js"></script>
+<script src="store.js"></script>
 <script src="sheet.js"></script>
 </head>
 <body class="selection:bg-brand-100 selection:text-brand-700">
@@ -17,8 +21,10 @@
 </main>
 <script>
 header('관리자 · 일정, 팀 구성, 연습표 관리');
-let D, pw = '', tab = 'home';
-try { pw = sessionStorage.getItem('pw') || ''; } catch {}
+let D, user = null, tab = 'home';
+let dirty = {}; // 저장하지 않은 입력이 있는 탭. 다른 사람이 데이터를 바꿔도 그 탭은 다시 그리지 않는다.
+const auth = firebase.auth();
+if (LOCAL) auth.useEmulator('http://localhost:9099');
 const M = () => $('#month').value;
 // 등록된 포지션만 인정한다(등록 순서 유지).
 const TABS = [['home', '현황', 'activity'], ['sched', '일정', 'calendar-days'], ['team', '팀 구성', 'users'], ['table', '표 만들기', 'table-2']];
@@ -26,41 +32,43 @@ const TABS = [['home', '현황', 'activity'], ['sched', '일정', 'calendar-days
 // 로그인 → 월 선택(#/) → 그 달 관리 화면(#/2026-12)
 function route() {
   const { m } = parseHash();
-  setCrumb(pw && m);
+  setCrumb(user && m);
   enter();
-  if (!pw) return renderLogin();
-  if (!m) { $('#month').value = ''; return monthHome('관리할 달을 고르세요', '달을 고르면 그 달의 응답 현황, 일정, 팀 구성, 연습표를 관리할 수 있어요.'); }
+  if (!user) return renderLogin();
+  if (!m) { stop(); D = null; $('#month').value = ''; return monthHome('관리할 달을 고르세요', '달을 고르면 그 달의 응답 현황, 일정, 팀 구성, 연습표를 관리할 수 있어요.'); }
   if (M() !== m || !D) { $('#month').value = m; D = null; return load(); }
   render();
 }
 
-async function load() {
-  if (!pw) return renderLogin();
+function load() {
   $('#app').innerHTML = SKELETON;
-  try { await fetchMonth(M(), d => { D = d; render(); }); }
-  catch (e) { $('#app').innerHTML = `<div class="card p-8 text-center text-sm text-slate-500">불러오기 실패: ${esc(e.message)}</div>`; }
+  dirty = {};
+  watch(M(), d => { D = d; render(); }, e => { $('#app').innerHTML = `<div class="card p-8 text-center text-sm text-slate-500">불러오기 실패: ${esc(e.message)}</div>`; });
 }
 
 function renderLogin() {
   $('#app').innerHTML = `<div class="card max-w-sm mx-auto mt-10 p-8 text-center fade-in">
     <div class="w-14 h-14 mx-auto rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center pop"><i data-lucide="lock" class="w-7 h-7"></i></div>
-    <h2 class="text-xl font-bold mt-4">관리자 로그인</h2><p class="text-sm text-slate-500 mt-1">관리자 비밀번호를 입력하세요.</p>
-    <form id="loginForm" class="mt-6 space-y-3"><input type="password" id="pw" placeholder="비밀번호" class="inp" autofocus>
-      <button class="btn btn-primary w-full">로그인</button></form></div>`;
+    <h2 class="text-xl font-bold mt-4">관리자 로그인</h2><p class="text-sm text-slate-500 mt-1">관리자로 등록된 Google 계정으로 로그인하세요.</p>
+    <button id="login" class="btn btn-primary w-full mt-6">Google 계정으로 로그인</button></div>`;
   icons();
-  $('#loginForm').onsubmit = e => {
-    e.preventDefault();
-    run(e.submitter, async () => {
-      await post({ action: 'auth', pw: $('#pw').value });
-      pw = $('#pw').value;
-      try { sessionStorage.setItem('pw', pw); } catch {}
-      route();
-    }, '확인 중…');
-  };
 }
 
-// 저장 응답에 실려 온 최신 데이터로 화면을 갱신한다.
-const act = (btn, body, msg = '저장했습니다.') => run(btn, async () => { D = (await post({ pw, month: M(), ...body })).data; render(); toast(msg, 'ok'); });
+// 로그인한 계정이 관리자 목록(admins)에 있는지 확인한 뒤 화면을 연다. 로그인은 브라우저에 유지된다.
+auth.onAuthStateChanged(async u => {
+  user = null;
+  if (u) {
+    try {
+      if ((await db.doc('admins/' + u.email).get()).exists) user = u;
+      else { toast(`${u.email} 계정은 관리자로 등록되어 있지 않습니다.`, 'err'); return auth.signOut(); }
+    } catch (e) { toast('관리자 확인에 실패했습니다: ' + e.message, 'err'); }
+  }
+  if (!user) { stop(); D = null; }
+  route();
+});
+
+// 저장이 끝나면 그 탭(pane)의 입력 중 표시를 지우고 최신 데이터로 다시 그린다.
+const act = (btn, fn, msg = '저장했습니다.', pane) => run(btn, async () => { await fn(); if (pane) dirty[pane] = false; render(); toast(msg, 'ok'); });
 
 const del = '<button class="del p-2 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-all" title="삭제" aria-label="삭제"><i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i></button>';
 const sw = (on, label) => `<label class="sw text-xs font-semibold text-slate-600"><input type="checkbox" ${on ? 'checked' : ''}><i></i>${label}</label>`;
@@ -124,10 +132,11 @@ function render() {
       }).join('')}</dl></div>`;
   };
 
-  $('#app').innerHTML = `
-  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4 mb-6">
+  const t = document.createElement('template');
+  t.innerHTML = `
+  <div id="top" class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4 mb-6">
     <div><h2 class="text-xl sm:text-2xl font-bold tracking-tight">찬양팀 연습 관리</h2>
-      <p class="text-sm text-slate-500 mt-0.5">${+M().slice(5)}월 연습 참여 현황과 단톡방 공유용 표</p></div>
+      <p class="text-sm text-slate-500 mt-0.5">${+M().slice(5)}월 연습 참여 현황과 단톡방 공유용 표 · <button id="logout" class="underline hover:text-slate-800">로그아웃</button></p></div>
     <nav class="flex items-center gap-1 bg-slate-200/70 p-1.5 rounded-xl self-start sm:self-auto overflow-x-auto max-w-full">${TABS.map(([k, t, ic]) =>
       `<button data-tab="${k}" class="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-all text-slate-600 hover:text-slate-900">
         <i data-lucide="${ic}" class="w-4 h-4"></i>${t}${k === 'home' && pending.length ? `<span class="px-1.5 bg-rose-500 text-white text-[10px] font-bold rounded-full">${pending.length}</span>` : ''}</button>`).join('')}</nav>
@@ -230,8 +239,15 @@ function render() {
     </div>
     <div class="overflow-x-auto pb-4"><div id="capture" class="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 min-w-[720px] space-y-8">${sheet(open, evById)}</div></div>
   </div>`;
+  if (!$('#top')) $('#app').replaceChildren(t.content);
+  else ['#top', ...TABS.map(([k]) => `[data-pane="${k}"]`)].forEach(q => { if (!dirty[$(q).dataset.pane]) $(q).replaceWith(t.content.querySelector(q)); });
   showTab(tab);
 }
+
+// 입력하거나 행을 추가·삭제하면 그 탭을 '입력 중'으로 표시한다.
+const touch = e => { const p = e.target.closest?.('[data-pane="sched"], [data-pane="team"]'); if (p) dirty[p.dataset.pane] = true; };
+document.addEventListener('input', touch);
+document.addEventListener('click', e => { if (e.target.closest('#sat, #addEv, #addMem, .del, .pick, [data-char], [data-color]')) touch(e); }, true);
 
 function showTab(k) {
   if (tab !== k) enter();
@@ -250,7 +266,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const name = $('#posName').value.trim();
   if (D.positions.some(p => p.name === name)) return toast('이미 있는 포지션입니다.', 'err');
-  act(e.submitter, { action: 'savePositions', positions: [...D.positions, { name, kind: '' }] }, `'${name}' 포지션을 추가했습니다.`);
+  act(e.submitter, () => admin.saveTeam([...D.positions, { name, kind: '' }], D.members), `'${name}' 포지션을 추가했습니다.`, 'team');
 });
 
 function addSaturdays() {
@@ -272,8 +288,10 @@ function saveEvents(btn) {
   }).filter(e => e.date);
   const wrong = events.filter(e => !e.date.startsWith(M()));
   if (wrong.length) return toast(`${M()}에 속하지 않는 날짜가 있습니다: ${wrong.map(e => e.date).join(', ')}`, 'err');
-  act(btn, { action: 'saveEvents', events }, '일정을 저장했습니다.');
+  act(btn, () => admin.saveEvents(M(), events), '일정을 저장했습니다.', 'sched');
 }
+
+const decide = (b, ids, ok, msg) => { const list = D.requests.filter(q => ids.includes(q.id)); act(b, () => admin.decide(M(), list, ok), msg); };
 
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); toast('클립보드에 복사했습니다.', 'ok'); }
@@ -291,10 +309,14 @@ document.addEventListener('click', e => {
   if (b.dataset.tab) showTab(b.dataset.tab);
   else if (b.dataset.go) showTab(b.dataset.go);
   else if (b.classList.contains('del')) b.closest('.ev, .pos, .mem').remove();
-  else if (b.dataset.ok) act(b, { action: 'decide', approve: true, ids: [b.dataset.ok] }, '승인했습니다.');
-  else if (b.dataset.no) act(b, { action: 'decide', approve: false, ids: [b.dataset.no] }, '반려했습니다.');
-  else if (b.id === 'okAll') act(b, { action: 'decide', approve: true, ids: D.requests.filter(q => q.status === 'pending').map(q => q.id) }, '모두 승인했습니다.');
-  else if (b.id === 'toggle') act(b, { action: 'setOpen', open: !D.open }, D.open ? '조사를 마감했습니다.' : '조사를 열었습니다.');
+  else if (b.dataset.ok) decide(b, [b.dataset.ok], true, '승인했습니다.');
+  else if (b.dataset.no) decide(b, [b.dataset.no], false, '반려했습니다.');
+  else if (b.id === 'okAll') decide(b, D.requests.filter(q => q.status === 'pending').map(q => q.id), true, '모두 승인했습니다.');
+  else if (b.id === 'toggle') { const open = !D.open; act(b, () => admin.setOpen(M(), open), open ? '조사를 열었습니다.' : '조사를 마감했습니다.'); }
+  else if (b.id === 'login') run(b, () => auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e => {
+    if (!/popup-closed|cancelled-popup/.test(e.code)) throw new Error('로그인하지 못했습니다: ' + e.message);
+  }), '로그인 중…');
+  else if (b.id === 'logout') auth.signOut();
   else if (b.id === 'remind') {
     const open = D.events.filter(e => e.off !== 'TRUE');
     const names = D.members.filter(m => m.active === 'TRUE' && open.some(ev => !D.responses.some(r => r.eventId === ev.id && r.name === m.name))).map(m => m.name);
@@ -306,16 +328,16 @@ document.addEventListener('click', e => {
   else if (b.dataset.delpos) {
     const p = D.positions[+b.dataset.delpos];
     if (confirm(`'${p.name}' 포지션을 삭제할까요? 이 포지션을 가진 멤버에게서도 빠집니다.`))
-      act(b, { action: 'savePositions', positions: D.positions.filter(q => q !== p) }, '포지션을 삭제했습니다.');
+      act(b, () => admin.saveTeam(D.positions.filter(q => q.name !== p.name), D.members), '포지션을 삭제했습니다.', 'team');
   }
   else if (b.id === 'addMem') add('#mems', memRow({ name: '', positions: '', active: 'TRUE' }));
-  else if (b.id === 'saveMem') act(b, { action: 'saveMembers', members: [...document.querySelectorAll('#mems .mem')].map(r => ({
+  else if (b.id === 'saveMem') { const members = [...document.querySelectorAll('#mems .mem')].map(r => ({
     name: r.querySelector('input').value,
-    positions: [...r.querySelectorAll('label:not(.sw) input:checked')].map(c => c.value),
-    active: r.querySelector('.sw input').checked,
+    positions: [...r.querySelectorAll('label:not(.sw) input:checked')].map(c => c.value).join(','),
+    active: r.querySelector('.sw input').checked ? 'TRUE' : 'FALSE',
     color: r.querySelector('.clr').value,
     emoji: r.querySelector('.emo').value,
-  })) }, '멤버를 저장했습니다.');
+  })); act(b, () => admin.saveTeam(D.positions, members), '멤버를 저장했습니다.', 'team'); }
   else if (b.id === 'copy') run(b, async () => {
     // Safari 는 사용자 클릭 직후에 write 를 불러야 해서 Blob 대신 Promise 를 넘긴다.
     try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot() })]); }
@@ -337,9 +359,9 @@ const shot = () => { const el = $('#capture'); return htmlToImage.toBlob(el, { p
 // 이름을 바꾸면 (캐릭터가 없을 때) 아이콘 글자도 바뀐다.
 document.addEventListener('input', e => { const r = e.target.closest('.mem'); if (r) refreshMem(r); });
 
-window.onhashchange = route;
+window.onhashchange = () => { if (user) route(); };
 icons();
-route();
+$('#app').innerHTML = SKELETON; // 로그인 상태를 확인하면 onAuthStateChanged 가 화면을 연다
 </script>
 </body>
 </html>
