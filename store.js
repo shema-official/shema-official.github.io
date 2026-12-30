@@ -6,10 +6,10 @@
 // apiKey 는 비밀 값이 아니다. 접근은 보안 규칙이 막는다.
 const LOCAL = location.hostname === 'localhost';
 firebase.initializeApp(LOCAL ? { projectId: 'demo-shema', apiKey: 'demo' } : {
-  apiKey: 'TODO',
-  authDomain: 'TODO',
-  projectId: 'TODO',
-  appId: 'TODO',
+  apiKey: 'AIzaSyD1TP5_KtgTUNfu6VNlaamoMWrZ27H7zcA',
+  authDomain: 'shema-official.firebaseapp.com',
+  projectId: 'shema-official',
+  appId: '1:1088840099107:web:bf7ac92f3b28d41ebad896',
 });
 const db = firebase.firestore();
 if (LOCAL) db.useEmulator('localhost', 8080);
